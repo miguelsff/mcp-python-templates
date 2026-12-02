@@ -1,0 +1,11 @@
+{
+  "filing": "En la demo tienes 30 días para presentar el reclamo.",
+  "response": "En la demo la entidad responde al reclamo en 10 días.",
+  "documents": "Para el reclamo de la demo, reúne la fecha, el comercio, el importe y el comprobante del cargo si lo tienes.",
+  "chargeback": "Un contracargo es una solicitud para que se revise y revierta un cargo disputado.",
+  "phishing": "Evita abrir el enlace o compartir claves. Verifica el mensaje desde la aplicación de la entidad.",
+  "emergency": "En la demo, abre la sección de emergencias de la aplicación ficticia para reportar el incidente.",
+  "replacement": "En la demo la reposición de la tarjeta cuesta 15 PEN.",
+  "review": "En la demo puedes pedir una revisión del reclamo resuelto con su referencia y los documentos que sustenten tu solicitud.",
+  "scope": "Este chat atiende fraude con tarjetas. Puedes preguntar por un cargo, tus movimientos o un reclamo."
+}

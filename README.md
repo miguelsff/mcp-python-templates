@@ -18,4 +18,4 @@ Cada plantilla y cada mock tiene su propio proyecto de `uv`. Consulta los [coman
 
 ## Estado del proyecto
 
-El repositorio contiene la estructura ejecutable de las tres plantillas y los cuatro mocks. La ruta MCP hasta la API bancaria ya permite consultar datos y ejecutar operaciones. La conversación con Foundry y el inicio de sesión federado están pendientes.
+Los cuatro mocks funcionan por HTTP. Foundry reconoce consultas de fraude y propone herramientas bancarias. El acceso federado con Entra ID y Auth0 entrega un token que el gateway acepta para consultar datos y ejecutar operaciones autorizadas por OPA. El CLI admite `/tools` con un token proporcionado por el usuario. La integración del acceso y la conversación en el Host sigue pendiente. [Pruebas de los recorridos locales](demo/README.md#pruebas)

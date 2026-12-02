@@ -1,0 +1,4 @@
+{
+  "operativo@demo.example": {"password": "demo-operativo", "sub": "entra-operativo"},
+  "consulta@demo.example": {"password": "demo-consulta", "sub": "entra-consulta"}
+}

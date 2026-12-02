@@ -2,4 +2,7 @@
 name = "mcp-demo-foundry"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+dependencies = ["fastapi>=0.115,<1", "pydantic>=2.7,<3", "uvicorn>=0.34,<1"]
+
+[dependency-groups]
+dev = ["httpx2", "pytest>=8,<10", "pyyaml>=6,<7"]

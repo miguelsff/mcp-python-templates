@@ -11,7 +11,7 @@ El CLI presenta la interfaz del MCP Host. El Host y el CLI comparten un proceso.
 
 Los puertos, identidades, importes y plazos son datos de ejemplo para un solo equipo. Los mocks usan direcciones de loopback. El estado bancario y las claves de idempotencia pertenecen a la sesión del titular.
 
-Los recorridos de acceso federado y conversación describen el comportamiento previsto. Consulta el [estado de los arranques locales](../demo/README.md).
+Los mocks implementan los recorridos HTTP de acceso federado y conversación. Las pruebas de integración ejercitan ambos recorridos con un cliente de prueba. La gestión de esos turnos desde el Host y el CLI está pendiente. [Ejecución y pruebas locales](../demo/README.md#pruebas)
 
 ## 1. Iniciar sesión y descubrir las herramientas
 

@@ -1,0 +1,4 @@
+{
+  "entra-operativo": {"sub": "cust-01", "scope": "openid bank:read bank:write"},
+  "entra-consulta": {"sub": "cust-02", "scope": "openid bank:read"}
+}
