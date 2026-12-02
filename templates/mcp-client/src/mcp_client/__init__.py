@@ -1,0 +1,1 @@
+"""Plantilla del cliente MCP."""

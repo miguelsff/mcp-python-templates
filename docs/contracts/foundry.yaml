@@ -1,0 +1,272 @@
+openapi: 3.1.0
+info:
+  title: Chat Completions de Foundry para la demo
+  version: 1.0.0
+  description: >-
+    Mock local y determinista. Responde las consultas de orientación con datos ficticios
+    y usa el historial para interpretar las preguntas de seguimiento. El MCP Host invoca
+    las herramientas bancarias y pide confirmación mediante el CLI cuando corresponde.
+servers:
+  - url: http://127.0.0.1:8101
+paths:
+  /openai/v1/chat/completions:
+    post:
+      operationId: create_chat_completion
+      summary: Responder con texto o proponer una herramienta
+      description: >-
+        El mock devuelve una sola elección, sin streaming. Las consultas de orientación
+        reciben texto final con finish_reason stop. Cada llamada propuesta se cierra
+        con un mensaje de rol tool que conserva su identificador, también al cancelar o denegar.
+        El mock responde 400 si el resultado no corresponde a la propuesta pendiente,
+        si se omite su resultado antes de continuar o si los argumentos no codifican un objeto JSON.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model, messages, tools]
+              properties:
+                model: {type: string, const: demo-fraud}
+                messages:
+                  type: array
+                  minItems: 1
+                  items:
+                    oneOf:
+                      - {$ref: '#/components/schemas/InputText'}
+                      - {$ref: '#/components/schemas/AssistantText'}
+                      - {$ref: '#/components/schemas/AssistantCall'}
+                      - {$ref: '#/components/schemas/ToolResult'}
+                tools:
+                  type: array
+                  items: {$ref: '#/components/schemas/ToolDefinition'}
+                stream: {type: boolean, const: false, default: false}
+            examples:
+              propuesta:
+                summary: El cliente ya identificó el cargo en la lista de movimientos.
+                value:
+                  model: demo-fraud
+                  messages:
+                    - {role: user, content: Quiero reclamar el cargo txn-101.}
+                  tools:
+                    - type: function
+                      function:
+                        name: create_claim
+                        description: Presentar un reclamo sobre el cargo seleccionado.
+                        parameters:
+                          type: object
+                          properties: {transaction_id: {type: string}}
+                          required: [transaction_id]
+                          additionalProperties: false
+              resultado:
+                summary: El Host incorpora la respuesta al historial y solicita el texto final.
+                value:
+                  model: demo-fraud
+                  messages:
+                    - {role: user, content: Quiero reclamar el cargo txn-101.}
+                    - role: assistant
+                      content: null
+                      tool_calls:
+                        - id: call-101
+                          type: function
+                          function: {name: create_claim, arguments: '{"transaction_id":"txn-101"}'}
+                    - role: tool
+                      tool_call_id: call-101
+                      content: '{"status":"ok","data":{"claim_id":"clm-101","transaction_id":"txn-101","status":"submitted"}}'
+                  tools: []
+              seguimientoPlazo:
+                summary: El historial conserva la primera consulta cuando el cliente pregunta por el segundo plazo.
+                value:
+                  model: demo-fraud
+                  messages:
+                    - {role: user, content: '¿Cuánto tiempo tengo para reclamar?'}
+                    - {role: assistant, content: En la demo tienes 30 días para presentar el reclamo.}
+                    - {role: user, content: '¿Y cuánto demoran en responder?'}
+                  tools:
+                    - type: function
+                      function:
+                        name: list_claims
+                        description: Consultar los reclamos del titular.
+                        parameters: {type: object, additionalProperties: false}
+              bloqueoAutorizado:
+                summary: El Host recibe vía MCP el estado de la tarjeta que el cliente confirmó.
+                value:
+                  model: demo-fraud
+                  messages:
+                    - {role: user, content: Bloquea mi tarjeta terminada en 4242.}
+                    - role: assistant
+                      tool_calls:
+                        - id: call-bloqueo
+                          type: function
+                          function: {name: block_card, arguments: '{"card_id":"card-101"}'}
+                    - role: tool
+                      tool_call_id: call-bloqueo
+                      content: '{"status":"ok","data":{"card_id":"card-101","masked_number":"**** 4242","status":"blocked"}}'
+                  tools: []
+              reclamoDenegado:
+                summary: El Host cierra la propuesta con la denegación que recibió del gateway.
+                value:
+                  model: demo-fraud
+                  messages:
+                    - {role: user, content: Quiero reclamar el cargo de 42.50 PEN en Librería Sur.}
+                    - role: assistant
+                      tool_calls:
+                        - id: call-202
+                          type: function
+                          function: {name: create_claim, arguments: '{"transaction_id":"txn-202"}'}
+                    - role: tool
+                      tool_call_id: call-202
+                      content: '{"status":"denied","code":"policy_denied"}'
+                  tools: []
+      responses:
+        '200':
+          description: Una elección de texto final o una propuesta pendiente de ejecución.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, object, created, model, choices]
+                properties:
+                  id: {type: string, minLength: 1}
+                  object: {type: string, const: chat.completion}
+                  created: {type: integer, minimum: 0, description: Segundos desde la época Unix.}
+                  model: {type: string, const: demo-fraud}
+                  choices:
+                    type: array
+                    minItems: 1
+                    maxItems: 1
+                    items:
+                      type: object
+                      required: [index, message, finish_reason]
+                      properties:
+                        index: {type: integer, const: 0}
+                      oneOf:
+                        - properties:
+                            finish_reason: {type: string, const: stop}
+                            message: {$ref: '#/components/schemas/AssistantText'}
+                        - properties:
+                            finish_reason: {type: string, const: tool_calls}
+                            message: {$ref: '#/components/schemas/AssistantCall'}
+              examples:
+                propuesta:
+                  value:
+                    id: chatcmpl-1
+                    object: chat.completion
+                    created: 1893456000
+                    model: demo-fraud
+                    choices:
+                      - index: 0
+                        finish_reason: tool_calls
+                        message:
+                          role: assistant
+                          content: null
+                          tool_calls:
+                            - id: call-101
+                              type: function
+                              function: {name: create_claim, arguments: '{"transaction_id":"txn-101"}'}
+                texto:
+                  value:
+                    id: chatcmpl-2
+                    object: chat.completion
+                    created: 1893456001
+                    model: demo-fraud
+                    choices:
+                      - index: 0
+                        finish_reason: stop
+                        message: {role: assistant, content: Tu reclamo se registró con la referencia clm-101.}
+                seguimientoPlazo:
+                  value:
+                    id: chatcmpl-3
+                    object: chat.completion
+                    created: 1893456002
+                    model: demo-fraud
+                    choices:
+                      - index: 0
+                        finish_reason: stop
+                        message: {role: assistant, content: En la demo la entidad responde al reclamo en 10 días.}
+        '400':
+          description: El formato, el modelo solicitado o la secuencia de mensajes es inválida.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: object
+                    required: [code, message, type]
+                    properties:
+                      code: {type: string, enum: [invalid_request, invalid_tool_result]}
+                      message: {type: string, minLength: 1}
+                      type: {type: string, const: invalid_request_error}
+              example:
+                error: {code: invalid_tool_result, message: La propuesta pendiente tiene otro identificador., type: invalid_request_error}
+components:
+  schemas:
+    ToolName:
+      type: string
+      enum: [list_cards, list_transactions, list_claims, block_card, create_claim]
+    InputText:
+      type: object
+      additionalProperties: false
+      required: [role, content]
+      properties:
+        role: {type: string, enum: [system, user]}
+        content: {type: string, minLength: 1}
+    AssistantText:
+      type: object
+      additionalProperties: false
+      required: [role, content]
+      properties:
+        role: {type: string, const: assistant}
+        content: {type: string, minLength: 1}
+    AssistantCall:
+      type: object
+      additionalProperties: false
+      required: [role, tool_calls]
+      properties:
+        role: {type: string, const: assistant}
+        content: {type: 'null'}
+        tool_calls:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            required: [id, type, function]
+            properties:
+              id: {type: string, minLength: 1}
+              type: {type: string, const: function}
+              function:
+                type: object
+                required: [name, arguments]
+                properties:
+                  name: {$ref: '#/components/schemas/ToolName'}
+                  arguments: {type: string, minLength: 2, description: Objeto de argumentos serializado como texto JSON.}
+    ToolResult:
+      type: object
+      additionalProperties: false
+      required: [role, tool_call_id, content]
+      properties:
+        role: {type: string, const: tool}
+        tool_call_id: {type: string, minLength: 1}
+        content: {type: string, minLength: 1, description: Resultado que el Host serializa como texto JSON según la guía de integración.}
+    ToolDefinition:
+      type: object
+      required: [type, function]
+      properties:
+        type: {type: string, const: function}
+        function:
+          type: object
+          required: [name, description, parameters]
+          properties:
+            name: {$ref: '#/components/schemas/ToolName'}
+            description: {type: string, minLength: 1}
+            parameters:
+              type: object
+              required: [type]
+              properties:
+                type: {type: string, const: object}
+              description: Esquema JSON de los argumentos obtenido del inputSchema de la herramienta MCP.

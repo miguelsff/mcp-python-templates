@@ -1,0 +1,288 @@
+openapi: 3.1.0
+info:
+  title: Microsoft Entra ID simulado para la demo
+  version: 1.0.0
+  description: >-
+    Proveedor de identidad OpenID Connect local para un tenant ficticio.
+    El navegador presenta las credenciales de prueba. Auth0 es el cliente federado.
+servers:
+  - url: http://127.0.0.1:8104
+paths:
+  /{tenant}/v2.0/.well-known/openid-configuration:
+    parameters:
+      - {$ref: '#/components/parameters/Tenant'}
+    get:
+      operationId: discover_entra_oidc
+      summary: Descubrir los endpoints de la conexión federada
+      responses:
+        '200':
+          description: Metadatos del tenant ficticio.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint, jwks_uri, response_types_supported, subject_types_supported, id_token_signing_alg_values_supported, token_endpoint_auth_methods_supported]
+                properties:
+                  issuer: {$ref: '#/components/schemas/Issuer'}
+                  authorization_endpoint: {type: string, format: uri}
+                  token_endpoint: {type: string, format: uri}
+                  jwks_uri: {type: string, format: uri}
+                  response_types_supported:
+                    type: array
+                    const: [code]
+                  subject_types_supported:
+                    type: array
+                    const: [pairwise]
+                  id_token_signing_alg_values_supported:
+                    type: array
+                    const: [RS256]
+                  token_endpoint_auth_methods_supported:
+                    type: array
+                    const: [client_secret_post]
+              example:
+                issuer: http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/v2.0
+                authorization_endpoint: http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/oauth2/v2.0/authorize
+                token_endpoint: http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/oauth2/v2.0/token
+                jwks_uri: http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/discovery/v2.0/keys
+                response_types_supported: [code]
+                subject_types_supported: [pairwise]
+                id_token_signing_alg_values_supported: [RS256]
+                token_endpoint_auth_methods_supported: [client_secret_post]
+  /{tenant}/oauth2/v2.0/authorize:
+    parameters:
+      - {$ref: '#/components/parameters/Tenant'}
+    get:
+      operationId: authorize_federated_client
+      summary: Mostrar el formulario para la solicitud de Auth0
+      description: >-
+        Valida el cliente y la URI federada de retorno. El formulario envía a
+        /demo/login su identificador de solicitud y las credenciales ficticias.
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          schema: {type: string, const: code}
+        - name: response_mode
+          in: query
+          required: true
+          schema: {type: string, const: query}
+        - name: client_id
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/FederatedClientId'}
+        - name: redirect_uri
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/FederatedCallback'}
+        - name: scope
+          in: query
+          required: true
+          schema: {type: string, const: 'openid profile'}
+        - name: state
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+          example: state-entra-01
+        - name: nonce
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+          example: nonce-entra-01
+      responses:
+        '200':
+          description: Formulario local con login_request como campo oculto.
+          content:
+            text/html:
+              schema: {type: string, minLength: 1}
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+  /demo/login:
+    post:
+      operationId: authenticate_demo_user
+      summary: Procesar el formulario local de credenciales ficticias
+      description: >-
+        Ruta propia de la demo. login_request vincula el formulario con la
+        solicitud federada. Si las credenciales son correctas, el mock emite un
+        código de un solo uso. Si el usuario cancela, devuelve access_denied
+        junto al state federado a la misma URI de retorno.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login_request, action]
+              properties:
+                login_request: {type: string, minLength: 1}
+                action: {type: string, enum: [sign_in, cancel]}
+                username: {type: string, minLength: 1}
+                password: {type: string, format: password, minLength: 1}
+              if:
+                properties:
+                  action: {const: sign_in}
+              then:
+                required: [username, password]
+            examples:
+              operativo:
+                value: {login_request: login-entra-01, action: sign_in, username: operativo@demo.example, password: demo-operativo}
+              consulta:
+                value: {login_request: login-entra-02, action: sign_in, username: consulta@demo.example, password: demo-consulta}
+              cancelado:
+                value: {login_request: login-entra-01, action: cancel}
+      responses:
+        '303':
+          description: El navegador debe continuar en /login/callback de Auth0.
+          headers:
+            Location:
+              required: true
+              schema: {type: string, format: uri}
+              examples:
+                autorizado:
+                  value: http://127.0.0.1:8102/login/callback?code=entra-code-01&state=state-entra-01
+                cancelado:
+                  value: http://127.0.0.1:8102/login/callback?error=access_denied&state=state-entra-01
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+        '401':
+          description: El formulario indica que las credenciales son incorrectas y permite volver a intentar.
+          content:
+            text/html:
+              schema: {type: string, minLength: 1}
+  /{tenant}/oauth2/v2.0/token:
+    parameters:
+      - {$ref: '#/components/parameters/Tenant'}
+    post:
+      operationId: exchange_entra_code
+      summary: Canjear el código federado desde Auth0
+      description: >-
+        Auth0 se autentica con client_secret_post. El mock comprueba que el
+        código pertenece al cliente y a la URI registrada, sigue vigente
+        y aún no se ha usado.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant_type, client_id, client_secret, redirect_uri, code]
+              properties:
+                grant_type: {type: string, const: authorization_code}
+                client_id: {$ref: '#/components/schemas/FederatedClientId'}
+                client_secret: {type: string, format: password, minLength: 1}
+                redirect_uri: {$ref: '#/components/schemas/FederatedCallback'}
+                code: {type: string, minLength: 1}
+            example:
+              grant_type: authorization_code
+              client_id: 22222222-2222-4222-8222-222222222222
+              client_secret: demo-entra-client-secret
+              redirect_uri: http://127.0.0.1:8102/login/callback
+              code: entra-code-01
+      responses:
+        '200':
+          description: Respuesta del canje federado. Auth0 consume el token de identidad para completar el acceso.
+          headers:
+            Cache-Control: {required: true, schema: {type: string, const: no-store}, example: no-store}
+            Pragma: {required: true, schema: {type: string, const: no-cache}, example: no-cache}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id_token, access_token, token_type, expires_in]
+                properties:
+                  access_token:
+                    type: string
+                    minLength: 1
+                    description: Token del tramo federado. Su destinatario pertenece al mock de Entra ID.
+                  token_type: {type: string, const: Bearer}
+                  expires_in: {type: integer, minimum: 1}
+                  id_token:
+                    type: string
+                    format: jwt
+                    description: JWT de identidad de Entra ID para el cliente federado Auth0.
+                    x-jwt-claims: {$ref: '#/components/schemas/FederatedIdTokenClaims'}
+        '400':
+          description: Solicitud inválida, código inválido o autenticación del cliente rechazada.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+              example: {error: invalid_grant, error_description: El código federado no es válido.}
+  /{tenant}/discovery/v2.0/keys:
+    parameters:
+      - {$ref: '#/components/parameters/Tenant'}
+    get:
+      operationId: list_entra_signing_keys
+      summary: Publicar las claves públicas del tenant ficticio
+      responses:
+        '200':
+          description: Claves que usa Auth0 para verificar el token de identidad de Entra ID.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    minItems: 1
+                    items: {$ref: '#/components/schemas/PublicSigningKey'}
+components:
+  parameters:
+    Tenant:
+      name: tenant
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/TenantId'}
+  responses:
+    InvalidRequest:
+      description: Parámetros de acceso o solicitud de formulario inválidos.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OAuthError'}
+          example: {error: invalid_request, error_description: La solicitud no es válida.}
+  schemas:
+    TenantId:
+      type: string
+      format: uuid
+      const: 11111111-1111-4111-8111-111111111111
+    Issuer:
+      type: string
+      format: uri
+      const: http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/v2.0
+    FederatedClientId:
+      type: string
+      format: uuid
+      const: 22222222-2222-4222-8222-222222222222
+    FederatedCallback:
+      type: string
+      format: uri
+      const: http://127.0.0.1:8102/login/callback
+    FederatedIdTokenClaims:
+      type: object
+      required: [iss, aud, sub, tid, nonce, iat, exp]
+      properties:
+        iss: {$ref: '#/components/schemas/Issuer'}
+        aud: {$ref: '#/components/schemas/FederatedClientId'}
+        sub: {type: string, enum: [entra-operativo, entra-consulta]}
+        tid: {$ref: '#/components/schemas/TenantId'}
+        nonce: {type: string, minLength: 1}
+        iat: {type: integer, minimum: 0}
+        exp: {type: integer, minimum: 1}
+      examples:
+        - {iss: 'http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/v2.0', aud: 22222222-2222-4222-8222-222222222222, sub: entra-operativo, tid: 11111111-1111-4111-8111-111111111111, nonce: nonce-entra-01, iat: 1893456000, exp: 1893459600}
+        - {iss: 'http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/v2.0', aud: 22222222-2222-4222-8222-222222222222, sub: entra-consulta, tid: 11111111-1111-4111-8111-111111111111, nonce: nonce-entra-02, iat: 1893456000, exp: 1893459600}
+    PublicSigningKey:
+      type: object
+      required: [kty, kid, use, alg, n, e]
+      properties:
+        kty: {type: string, const: RSA}
+        kid: {type: string, minLength: 1}
+        use: {type: string, const: sig}
+        alg: {type: string, const: RS256}
+        n: {type: string, pattern: '^[A-Za-z0-9_-]+$'}
+        e: {type: string, pattern: '^[A-Za-z0-9_-]+$'}
+    OAuthError:
+      type: object
+      required: [error, error_description]
+      properties:
+        error: {type: string, enum: [invalid_request, invalid_grant, invalid_client, unsupported_grant_type]}
+        error_description: {type: string, minLength: 1}

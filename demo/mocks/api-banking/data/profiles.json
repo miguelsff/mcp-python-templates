@@ -1,0 +1,17 @@
+{
+  "cust-01": {
+    "cards": [
+      {"card_id": "card-101", "masked_number": "**** 4242", "status": "active"}
+    ],
+    "transactions": [
+      {"transaction_id": "txn-101", "merchant": "Tienda Río", "date": "2026-11-25", "amount": "79.90", "currency": "PEN"},
+      {"transaction_id": "txn-102", "merchant": "Mercado Norte", "date": "2026-11-26", "amount": "18.00", "currency": "PEN"}
+    ]
+  },
+  "cust-02": {
+    "cards": [],
+    "transactions": [
+      {"transaction_id": "txn-202", "merchant": "Librería Sur", "date": "2026-11-26", "amount": "42.50", "currency": "PEN"}
+    ]
+  }
+}

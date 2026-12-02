@@ -1,0 +1,240 @@
+openapi: 3.1.0
+info:
+  title: Banca simulada para atención de fraude
+  version: 1.0.0
+  description: >-
+    El servidor MCP usa su credencial de servicio para acceder a este mock.
+    En cada operación transmite el titular y la sesión verificados por el gateway.
+    Cada sesión empieza con datos ficticios y conserva los cambios y las claves de idempotencia
+    durante su vigencia. Los identificadores de un titular ajeno reciben el mismo 404 que los inexistentes.
+servers:
+  - url: http://127.0.0.1:8103
+security:
+  - bankService: []
+paths:
+  /v1/cards:
+    get:
+      operationId: list_cards
+      summary: Listar tarjetas del titular en la sesión
+      parameters:
+        - {$ref: '#/components/parameters/Subject'}
+        - {$ref: '#/components/parameters/Session'}
+      responses:
+        '200':
+          description: Tarjetas propias con una referencia que el cliente puede reconocer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cards]
+                properties:
+                  cards: {type: array, items: {$ref: '#/components/schemas/Card'}}
+              example:
+                cards:
+                  - {card_id: card-101, masked_number: '**** 4242', status: active}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/transactions:
+    get:
+      operationId: list_transactions
+      summary: Listar los movimientos del titular en la sesión
+      parameters:
+        - {$ref: '#/components/parameters/Subject'}
+        - {$ref: '#/components/parameters/Session'}
+      responses:
+        '200':
+          description: Movimientos seleccionables para presentar un reclamo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [transactions]
+                properties:
+                  transactions: {type: array, items: {$ref: '#/components/schemas/Transaction'}}
+              examples:
+                operativo:
+                  value:
+                    transactions:
+                      - {transaction_id: txn-101, merchant: Tienda Río, date: '2026-11-25', amount: '79.90', currency: PEN}
+                      - {transaction_id: txn-102, merchant: Mercado Norte, date: '2026-11-26', amount: '18.00', currency: PEN}
+                consulta:
+                  value:
+                    transactions:
+                      - {transaction_id: txn-202, merchant: Librería Sur, date: '2026-11-26', amount: '42.50', currency: PEN}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/claims:
+    parameters:
+      - {$ref: '#/components/parameters/Subject'}
+      - {$ref: '#/components/parameters/Session'}
+    get:
+      operationId: list_claims
+      summary: Consultar los reclamos del titular y su estado
+      responses:
+        '200':
+          description: Reclamos del titular en esta sesión.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [claims]
+                properties:
+                  claims: {type: array, items: {$ref: '#/components/schemas/Claim'}}
+              examples:
+                inicial:
+                  value: {claims: []}
+                despuesDeCrear:
+                  value:
+                    claims:
+                      - {claim_id: clm-101, transaction_id: txn-101, status: submitted}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      operationId: create_claim
+      summary: Presentar un reclamo sobre un cargo propio
+      description: >-
+        La clave identifica una intención confirmada dentro de la sesión del titular.
+        La creación y el registro de la clave son atómicos. Solicitudes simultáneas o
+        posteriores con la misma clave y el mismo cargo devuelven el mismo reclamo.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+          example: intent-101
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [transaction_id]
+              properties:
+                transaction_id: {type: string, minLength: 1}
+            example: {transaction_id: txn-101}
+      responses:
+        '201':
+          description: Reclamo creado por primera vez.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubmittedClaim'}
+              example: {claim_id: clm-101, transaction_id: txn-101, status: submitted}
+        '200':
+          description: Reintento de la misma intención. Devuelve el comprobante original.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SubmittedClaim'}
+              example: {claim_id: clm-101, transaction_id: txn-101, status: submitted}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: La misma clave ya identifica otro cargo en esta sesión del titular.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BankError'}
+              example: {code: idempotency_conflict, message: La clave ya corresponde a otro cargo.}
+  /v1/cards/{card_id}/block:
+    put:
+      operationId: block_card
+      summary: Bloquear definitivamente una tarjeta propia
+      parameters:
+        - {$ref: '#/components/parameters/Subject'}
+        - {$ref: '#/components/parameters/Session'}
+        - name: card_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+          example: card-101
+      responses:
+        '200':
+          description: Tarjeta bloqueada. Las repeticiones devuelven el mismo estado.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Card'}
+                  - properties:
+                      status: {const: blocked}
+              example: {card_id: card-101, masked_number: '**** 4242', status: blocked}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  securitySchemes:
+    bankService:
+      type: http
+      scheme: bearer
+      description: Credencial interna que autentica al servidor MCP ante banca.
+  parameters:
+    Subject:
+      name: X-Demo-Subject
+      in: header
+      required: true
+      description: Titular que el gateway obtuvo de sub. Banca acepta este dato solo del servidor MCP autenticado.
+      schema: {type: string, minLength: 1}
+      example: cust-01
+    Session:
+      name: X-Demo-Session
+      in: header
+      required: true
+      description: Sesión que el gateway obtuvo de sid.
+      schema: {type: string, minLength: 1}
+      example: sess-01
+  schemas:
+    Card:
+      type: object
+      required: [card_id, masked_number, status]
+      properties:
+        card_id: {type: string, minLength: 1}
+        masked_number: {type: string, pattern: '^\*{4} [0-9]{4}$'}
+        status: {type: string, enum: [active, blocked]}
+    Transaction:
+      type: object
+      required: [transaction_id, merchant, date, amount, currency]
+      properties:
+        transaction_id: {type: string, minLength: 1}
+        merchant: {type: string, minLength: 1}
+        date: {type: string, format: date}
+        amount: {type: string, pattern: '^-?[0-9]+\.[0-9]{2}$', description: Importe decimal expresado en unidades de la moneda.}
+        currency: {type: string, pattern: '^[A-Z]{3}$', description: Código de moneda de tres letras.}
+    Claim:
+      type: object
+      required: [claim_id, transaction_id, status]
+      properties:
+        claim_id: {type: string, minLength: 1}
+        transaction_id: {type: string, minLength: 1}
+        status: {type: string, enum: [submitted, under_review, resolved]}
+    SubmittedClaim:
+      allOf:
+        - {$ref: '#/components/schemas/Claim'}
+        - properties:
+            status: {const: submitted}
+    BankError:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, enum: [invalid_request, unauthorized, not_found, idempotency_conflict]}
+        message: {type: string, minLength: 1}
+  responses:
+    BadRequest:
+      description: La solicitud carece de un campo obligatorio o contiene un valor inválido.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BankError'}
+          example: {code: invalid_request, message: Revisa los campos obligatorios de la solicitud.}
+    Unauthorized:
+      description: La credencial de servicio está ausente o es inválida.
+      headers:
+        WWW-Authenticate: {schema: {type: string}, example: Bearer}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BankError'}
+          example: {code: unauthorized, message: Credencial de servicio inválida.}
+    NotFound:
+      description: Recurso inexistente o ajeno al titular.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BankError'}
+          example: {code: not_found, message: Recurso no encontrado.}

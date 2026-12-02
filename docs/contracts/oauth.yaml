@@ -1,0 +1,237 @@
+openapi: 3.1.0
+info:
+  title: Auth0 simulado para la demo
+  version: 2.0.0
+  description: >-
+    Emisor local. Delega la autenticación en el mock de Microsoft Entra ID mediante OIDC.
+    Emite un token de identidad para el MCP Host y un JWT de acceso para el MCP Gateway.
+servers:
+  - url: http://127.0.0.1:8102
+paths:
+  /authorize:
+    get:
+      operationId: authorize_host
+      summary: Iniciar el acceso federado desde el navegador
+      description: >-
+        Auth0 guarda la solicitud del Host y crea un estado y un nonce independientes
+        para la conexión federada. Registra la URI de retorno completa de esta solicitud.
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          schema: {type: string, const: code}
+        - name: client_id
+          in: query
+          required: true
+          schema: {type: string, const: demo-mcp-host}
+        - name: redirect_uri
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/HostCallback'}
+          example: http://127.0.0.1:49152/callback
+        - name: audience
+          in: query
+          required: true
+          schema: {type: string, const: 'http://127.0.0.1:8100/mcp'}
+        - name: scope
+          in: query
+          required: true
+          schema: {type: string, const: 'openid bank:read bank:write'}
+        - {$ref: '#/components/parameters/State'}
+        - name: nonce
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+          example: nonce-host-01
+        - name: code_challenge
+          in: query
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+          example: E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema: {type: string, const: S256}
+      responses:
+        '302':
+          description: El navegador debe continuar en el endpoint de autorización de Entra ID.
+          headers:
+            Location:
+              required: true
+              schema: {type: string, format: uri}
+              example: >-
+                http://127.0.0.1:8104/11111111-1111-4111-8111-111111111111/oauth2/v2.0/authorize?response_type=code&client_id=22222222-2222-4222-8222-222222222222&redirect_uri=http%3A%2F%2F127.0.0.1%3A8102%2Flogin%2Fcallback&scope=openid%20profile&state=state-entra-01&nonce=nonce-entra-01&response_mode=query
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+  /login/callback:
+    get:
+      operationId: complete_federated_login
+      summary: Recibir el resultado de Entra ID
+      description: >-
+        Recibe exactamente uno de code o error junto a state. Si state es válido y
+        Entra ID entregó un código, Auth0 lo canjea y valida el token de identidad
+        federado. Busca al titular por el emisor y el sujeto verificados, y crea un
+        código de Auth0 de un solo uso vinculado al cliente, a la URI y a su reto PKCE.
+        Si el usuario cancela en Entra ID, devuelve access_denied al callback del Host.
+      parameters:
+        - {$ref: '#/components/parameters/State'}
+        - name: code
+          in: query
+          schema: {type: string, minLength: 1}
+          example: entra-code-01
+        - name: error
+          in: query
+          schema: {type: string, const: access_denied}
+      responses:
+        '302':
+          description: Devuelve al navegador a la URI local registrada por el Host con su state original.
+          headers:
+            Location:
+              required: true
+              schema: {type: string, format: uri}
+              examples:
+                autorizado:
+                  value: http://127.0.0.1:49152/callback?code=auth0-code-01&state=state-host-01
+                cancelado:
+                  value: http://127.0.0.1:49152/callback?error=access_denied&state=state-host-01
+        '400': {$ref: '#/components/responses/InvalidRequest'}
+  /oauth/token:
+    post:
+      operationId: exchange_host_code
+      summary: Canjear el código de Auth0 por tokens
+      description: >-
+        El Host es un cliente público y presenta su verificador PKCE. Auth0 comprueba
+        el código, su vigencia, su uso único y la coincidencia exacta de la URI de retorno.
+        Emite un nuevo sid para la sesión y asigna los permisos del perfil del titular.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [grant_type, client_id, redirect_uri, code, code_verifier]
+              properties:
+                grant_type: {type: string, const: authorization_code}
+                client_id: {type: string, const: demo-mcp-host}
+                redirect_uri: {$ref: '#/components/schemas/HostCallback'}
+                code: {type: string, minLength: 1}
+                code_verifier: {type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$'}
+            example:
+              grant_type: authorization_code
+              client_id: demo-mcp-host
+              redirect_uri: http://127.0.0.1:49152/callback
+              code: auth0-code-01
+              code_verifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+      responses:
+        '200':
+          description: Tokens firmados por Auth0. expires_in expresa la vigencia del token de acceso en segundos.
+          headers:
+            Cache-Control: {required: true, schema: {type: string, const: no-store}, example: no-store}
+            Pragma: {required: true, schema: {type: string, const: no-cache}, example: no-cache}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, id_token, token_type, expires_in, scope]
+                properties:
+                  access_token:
+                    type: string
+                    format: jwt
+                    description: JWT firmado para el MCP Gateway. El esquema AccessTokenClaims define sus campos.
+                    x-jwt-claims: {$ref: '#/components/schemas/AccessTokenClaims'}
+                  id_token:
+                    type: string
+                    format: jwt
+                    description: JWT de identidad para el MCP Host. El esquema HostIdTokenClaims define sus campos.
+                    x-jwt-claims: {$ref: '#/components/schemas/HostIdTokenClaims'}
+                  token_type: {type: string, const: Bearer}
+                  expires_in: {type: integer, minimum: 1}
+                  scope: {$ref: '#/components/schemas/GrantedScope'}
+        '400':
+          description: Solicitud inválida, concesión desconocida, código inválido o verificador PKCE incorrecto.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OAuthError'}
+              example: {error: invalid_grant, error_description: El código o el verificador PKCE es inválido.}
+  /.well-known/jwks.json:
+    get:
+      operationId: list_auth0_signing_keys
+      summary: Publicar claves públicas de Auth0
+      responses:
+        '200':
+          description: Claves que usan el Host y el gateway para verificar firmas de Auth0.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    minItems: 1
+                    items: {$ref: '#/components/schemas/PublicSigningKey'}
+components:
+  parameters:
+    State:
+      name: state
+      in: query
+      required: true
+      schema: {type: string, minLength: 1}
+  responses:
+    InvalidRequest:
+      description: Parámetros o estado inválidos. El mock devuelve el error en esta respuesta.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/OAuthError'}
+          example: {error: invalid_request, error_description: La solicitud de acceso es inválida.}
+  schemas:
+    HostCallback:
+      type: string
+      format: uri
+      description: Dirección de loopback del Host con el puerto que abrió para este intento.
+      pattern: '^http://127\.0\.0\.1:[0-9]{1,5}/callback$'
+    GrantedScope:
+      type: string
+      enum: ['openid bank:read', 'openid bank:read bank:write']
+    AccessTokenClaims:
+      type: object
+      required: [iss, aud, sub, sid, scope, iat, exp]
+      properties:
+        iss: {type: string, const: 'http://127.0.0.1:8102/'}
+        aud: {type: string, const: 'http://127.0.0.1:8100/mcp'}
+        sub: {type: string, enum: [cust-01, cust-02]}
+        sid: {type: string, minLength: 1}
+        scope: {$ref: '#/components/schemas/GrantedScope'}
+        iat: {type: integer, minimum: 0}
+        exp: {type: integer, minimum: 1}
+      examples:
+        - {iss: 'http://127.0.0.1:8102/', aud: 'http://127.0.0.1:8100/mcp', sub: cust-01, sid: sess-01, scope: 'openid bank:read bank:write', iat: 1893456000, exp: 1893459600}
+        - {iss: 'http://127.0.0.1:8102/', aud: 'http://127.0.0.1:8100/mcp', sub: cust-02, sid: sess-02, scope: 'openid bank:read', iat: 1893456000, exp: 1893459600}
+    HostIdTokenClaims:
+      type: object
+      required: [iss, aud, sub, nonce, iat, exp]
+      properties:
+        iss: {type: string, const: 'http://127.0.0.1:8102/'}
+        aud: {type: string, const: demo-mcp-host}
+        sub: {type: string, enum: [cust-01, cust-02]}
+        nonce: {type: string, minLength: 1}
+        iat: {type: integer, minimum: 0}
+        exp: {type: integer, minimum: 1}
+      examples:
+        - {iss: 'http://127.0.0.1:8102/', aud: demo-mcp-host, sub: cust-01, nonce: nonce-host-01, iat: 1893456000, exp: 1893459600}
+    PublicSigningKey:
+      type: object
+      required: [kty, kid, use, alg, n, e]
+      properties:
+        kty: {type: string, const: RSA}
+        kid: {type: string, minLength: 1}
+        use: {type: string, const: sig}
+        alg: {type: string, const: RS256}
+        n: {type: string, pattern: '^[A-Za-z0-9_-]+$'}
+        e: {type: string, pattern: '^[A-Za-z0-9_-]+$'}
+    OAuthError:
+      type: object
+      required: [error, error_description]
+      properties:
+        error: {type: string, enum: [invalid_request, invalid_grant, invalid_client, unsupported_grant_type]}
+        error_description: {type: string, minLength: 1}
